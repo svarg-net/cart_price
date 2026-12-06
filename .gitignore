@@ -1,0 +1,52 @@
+# ==========================================
+# Системные файлы и IDE
+# ==========================================
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# ==========================================
+# Окружение и секреты
+# ==========================================
+.env
+.env.*
+!.env.example
+*.log
+
+# ==========================================
+# Backend: PHP / Composer / Yii2 (api/)
+# ==========================================
+/api/vendor/
+/api/composer.phar
+/api/runtime/*
+!/api/runtime/.gitkeep
+/api/web/assets/*
+!/api/web/assets/.gitkeep
+/api/web/index-test.php
+/api/tests/_output/*
+!/api/tests/_output/.gitkeep
+/api/config/*-local.php
+.phpunit.result.cache
+
+# ==========================================
+# Frontend: Node / Vue / Vite (frontend/)
+# ==========================================
+/frontend/node_modules/
+/frontend/dist/
+/frontend/dist-ssr/
+/frontend/.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ==========================================
+# Docker (если есть локальные переопределения)
+# ==========================================
+docker-compose.override.yml
