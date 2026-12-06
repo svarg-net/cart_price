@@ -1,40 +1,60 @@
 <?php
 declare(strict_types=1);
-namespace app\src\Application\UseCase;
 
+namespace app\src\Application\UseCase;
 
 use app\src\Application\DTO\CartCalculationResult;
 use app\src\Domain\Entity\Cart;
-use app\src\Domain\Repository\CategoryRepository;
-use app\src\Domain\Repository\ProductRepository;
-use app\src\Domain\Repository\SettingsRepository;
+use app\src\Domain\Service\CategoryDiscountResolver;
+use app\src\Domain\ValueObject\Percent;
+use DateTimeImmutable;
+use DateTimeZone;
 
-final class CalculateCartUseCase {
+final readonly class CalculateCartUseCase
+{
+    private const REGISTERED_DISCOUNT_PERCENT = 5.0;
+
     public function __construct(
-        private ProductRepository $products,
-        private CategoryRepository $categories,
-        private SettingsRepository $settings,
+        private CategoryDiscountResolver $categoryDiscountResolver,
     ) {}
 
-    public function execute(Cart $cart): CartCalculationResult {
+    public function execute(Cart $cart, ?DateTimeImmutable $now = null): CartCalculationResult
+    {
+        $now ??= new DateTimeImmutable('now', new DateTimeZone('Europe/Moscow'));
+        $registeredDiscount = new Percent(self::REGISTERED_DISCOUNT_PERCENT);
+
         $lines = [];
         $subtotal = 0;
 
         foreach ($cart->items as $item) {
             $product = $item->product;
-            $price = $product->price;
+            $basePrice = $product->price;
+            $unitPrice = $basePrice;
+            $appliedDiscounts = [];
 
-            // Для незарегистрированного пользователя — базовая цена
-            // (скидки добавим на следующих этапах)
+            // 1. Скидка по категориям (максимальная из активных)
+            $categoryDiscount = $this->categoryDiscountResolver->resolveForProduct($product, $now);
+            if ($categoryDiscount->value > 0) {
+                $unitPrice = $unitPrice->applyDiscount($categoryDiscount);
+                $appliedDiscounts[] = "category:{$categoryDiscount->value}%";
+            }
 
-            $lineTotal = $price->multiply($item->quantity);
+            // 2. Скидка зарегистрированного покупателя (5% каскадом)
+            if ($cart->isRegistered) {
+                $unitPrice = $unitPrice->applyDiscount($registeredDiscount);
+                $appliedDiscounts[] = 'registered:5%';
+            }
+
+            $lineTotal = $unitPrice->multiply($item->quantity);
 
             $lines[] = [
-                'product_id' => $product->id,
-                'name'       => $product->name,
-                'quantity'   => $item->quantity,
-                'base_price' => $price->rubles,
-                'total'      => $lineTotal->rubles,
+                'product_id'        => $product->id,
+                'name'              => $product->name,
+                'quantity'          => $item->quantity,
+                'base_price'        => $basePrice->rubles,
+                'final_unit_price'  => $unitPrice->rubles,
+                'total'             => $lineTotal->rubles,
+                'applied_discounts' => $appliedDiscounts,
             ];
 
             $subtotal += $lineTotal->rubles;
