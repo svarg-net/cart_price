@@ -1,0 +1,11 @@
+{
+    "delivery": {
+        "standard_cost": 300,
+        "express_cost": 700,
+        "free_delivery_threshold": 5000
+    },
+    "gift": {
+        "threshold": 8000,
+        "product_id": 4
+    }
+}

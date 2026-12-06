@@ -1,0 +1,6 @@
+[
+    {"id": 1, "name": "Whey Protein 1kg", "price": 3000, "category_ids": [2], "legal_entity_id": 1},
+    {"id": 2, "name": "BCAA 500g", "price": 1500, "category_ids": [1], "legal_entity_id": 1},
+    {"id": 3, "name": "Футболка Logo", "price": 1200, "category_ids": [4], "legal_entity_id": 2},
+    {"id": 4, "name": "Шейкер", "price": 500, "category_ids": [1], "legal_entity_id": 2}
+]

@@ -7,16 +7,6 @@ $config = [
     'id' => 'basic',
     'basePath' => dirname(__DIR__),
     'bootstrap' => ['log'],
-    'container' => [
-        'singletons' => [
-            \yii\mail\MailerInterface::class => [
-                'class' => \yii\symfonymailer\Mailer::class,
-                // send all mails to a file by default.
-                'useFileTransport' => true,
-                'viewPath' => '@app/mail',
-            ],
-        ],
-    ],
     'aliases' => [
         '@bower' => '@vendor/bower-asset',
         '@npm'   => '@vendor/npm-asset',
@@ -25,6 +15,10 @@ $config = [
         'request' => [
             // !!! insert a secret key in the following (if it is empty) - this is required by cookie validation
             'cookieValidationKey' => 'qJSzw3fOBSsN88EmZx16KF9mahG7PylM',
+            'enableCsrfValidation' => false,
+            'parsers' => [
+                'application/json' => 'yii\web\JsonParser',
+            ],
         ],
         'cache' => [
             'class' => \yii\caching\FileCache::class,
@@ -47,16 +41,55 @@ $config = [
             ],
         ],
         'db' => $db,
-        /*
         'urlManager' => [
             'enablePrettyUrl' => true,
             'showScriptName' => false,
             'rules' => [
+                'POST api/cart/calculate' => 'cart/calculate',
             ],
         ],
-        */
     ],
     'params' => $params,
+];
+
+$config['container'] = [
+    'singletons' => [
+        \yii\mail\MailerInterface::class => [
+            'class' => \yii\symfonymailer\Mailer::class,
+            // send all mails to a file by default.
+            'useFileTransport' => true,
+            'viewPath' => '@app/mail',
+        ],
+    ],
+    'definitions' => [
+        // Infrastructure
+        app\src\Infrastructure\Repository\JsonProductRepository::class => [
+            'class' => app\src\Infrastructure\Repository\JsonProductRepository::class,
+            '__construct()' => [dirname(__DIR__) . '/data/products.json'],
+        ],
+        app\src\Infrastructure\Repository\JsonCategoryRepository::class => [
+            '__construct()' => [dirname(__DIR__) . '/data/categories.json'],
+        ],
+        app\src\Infrastructure\Repository\JsonSettingsRepository::class => [
+            '__construct()' => [dirname(__DIR__) . '/data/settings.json'],
+        ],
+
+        // Domain interfaces → Infrastructure
+        app\src\Domain\Repository\ProductRepository::class => [
+            'class' => app\src\Infrastructure\Repository\JsonProductRepository::class,
+        ],
+        app\src\Domain\Repository\CategoryRepository::class => [
+            'class' => app\src\Infrastructure\Repository\JsonCategoryRepository::class,
+        ],
+        app\src\Domain\Repository\SettingsRepository::class => [
+            'class' => app\src\Infrastructure\Repository\JsonSettingsRepository::class,
+        ],
+
+        // Application UseCase
+        app\src\Application\UseCase\CalculateCartUseCase::class => [
+            'class' => app\src\Application\UseCase\CalculateCartUseCase::class,
+        ],
+    ],
 ];
 
 if (YII_ENV_DEV) {
