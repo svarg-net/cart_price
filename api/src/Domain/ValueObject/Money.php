@@ -20,4 +20,10 @@ final readonly class Money {
     public function add(self $other): self {
         return new self($this->rubles + $other->rubles);
     }
+
+    public function applyDiscount(Percent $percent): self
+    {
+        return $this->multiply($percent->asMultiplier());
+    }
+
 }
