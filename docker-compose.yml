@@ -1,0 +1,89 @@
+services:
+  # PHP API
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    container_name: cart-api-php
+    command: >
+      sh -c "mkdir -p web/assets runtime &&
+      if [ ! -f vendor/autoload.php ]; then composer install --no-interaction --prefer-dist; fi &&
+      php-fpm"
+    volumes:
+      - ./api:/var/www/html
+      - composer-data:/tmp/composer
+    environment:
+      - PHP_MEMORY_LIMIT=256M
+      - TZ=Europe/Moscow
+    networks:
+      - cart-network
+    restart: unless-stopped
+
+  # Vue Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: cart-frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - api
+    networks:
+      - cart-network
+    restart: unless-stopped
+
+  # Nginx (reverse proxy для API)
+  nginx:
+    image: nginx:alpine
+    container_name: cart-nginx
+    ports:
+      - "${NGINX_PORT:-8000}:80"
+    volumes:
+      - ./api:/var/www/html
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api
+    networks:
+      - cart-network
+    restart: unless-stopped
+
+  # Composer (для API)
+  composer:
+    image: composer:2
+    container_name: cart-composer
+    volumes:
+      - ./api:/app
+      - composer-data:/root/.composer
+    working_dir: /app
+    profiles: ["tools"]
+    networks:
+      - cart-network
+
+  # PHPUnit (для API)
+  phpunit:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: cart-phpunit
+    volumes:
+      - ./api:/var/www/html
+    working_dir: /var/www/html
+    entrypoint: ["vendor/bin/phpunit"]
+    profiles: ["tools"]
+    networks:
+      - cart-network
+
+networks:
+  cart-network:
+    driver: bridge
+
+volumes:
+  composer-data:
+    driver: local
