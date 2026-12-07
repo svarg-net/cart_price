@@ -60,6 +60,7 @@ class CartController extends Controller
         $cart = new Cart(
             items: $items,
             isRegistered: (bool) ($input['is_registered'] ?? false),
+            promoCode: isset($input['promo_code']) ? (string) $input['promo_code'] : null,
         );
 
         $result = $this->useCase->execute($cart);

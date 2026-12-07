@@ -1,0 +1,23 @@
+[
+    {
+        "code": "WELCOME10",
+        "discount_percent": 10,
+        "valid_from": "2026-01-01 00:00:00",
+        "valid_to": "2027-01-01 23:59:59",
+        "min_order_amount": null
+    },
+    {
+        "code": "POWER15",
+        "discount_percent": 15,
+        "valid_from": "2026-12-01 00:00:00",
+        "valid_to": "2026-12-31 23:59:59",
+        "min_order_amount": 4000
+    },
+    {
+        "code": "SUMMER20",
+        "discount_percent": 20,
+        "valid_from": "2026-06-01 00:00:00",
+        "valid_to": "2026-08-31 23:59:59",
+        "min_order_amount": null
+    }
+]
