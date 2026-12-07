@@ -93,6 +93,14 @@ $config['container'] = [
         app\src\Application\UseCase\CalculateCartUseCase::class => [
             'class' => app\src\Application\UseCase\CalculateCartUseCase::class,
         ],
+
+        app\src\Domain\Discount\DiscountPipeline::class => static function (\yii\di\Container $container) {
+            return new app\src\Domain\Discount\DiscountPipeline([
+                $container->get(app\src\Domain\Discount\Strategy\CategoryDiscountStrategy::class),
+                $container->get(app\src\Domain\Discount\Strategy\RegisteredCustomerDiscountStrategy::class),
+                $container->get(app\src\Domain\Discount\Strategy\PromoCodeDiscountStrategy::class),
+            ]);
+        },
     ],
 ];
 

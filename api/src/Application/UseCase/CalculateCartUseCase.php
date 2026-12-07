@@ -4,24 +4,24 @@ declare(strict_types=1);
 namespace app\src\Application\UseCase;
 
 use app\src\Application\DTO\CartCalculationResult;
+use app\src\Domain\Discount\DiscountPipeline;
+use app\src\Domain\Discount\ItemPricingContext;
 use app\src\Domain\Entity\Cart;
+use app\src\Domain\Entity\PromoCode;
+use app\src\Domain\Enum\DeliveryType;
 use app\src\Domain\Repository\ProductRepository;
 use app\src\Domain\Repository\PromoCodeRepository;
 use app\src\Domain\Repository\SettingsRepository;
-use app\src\Domain\Service\CategoryDiscountResolver;
 use app\src\Domain\Service\DeliveryAndPaymentCalculator;
 use app\src\Domain\ValueObject\Money;
-use app\src\Domain\ValueObject\Percent;
 use app\src\Domain\ValueObject\StoreSettings;
 use DateTimeImmutable;
 use DateTimeZone;
 
 final readonly class CalculateCartUseCase
 {
-    private const REGISTERED_DISCOUNT_PERCENT = 5.0;
-
     public function __construct(
-        private CategoryDiscountResolver $categoryDiscountResolver,
+        private DiscountPipeline $discountPipeline,
         private PromoCodeRepository $promoCodes,
         private ProductRepository $products,
         private SettingsRepository $settingsRepository,
@@ -31,79 +31,25 @@ final readonly class CalculateCartUseCase
     public function execute(Cart $cart, ?DateTimeImmutable $now = null): CartCalculationResult
     {
         $now ??= new DateTimeImmutable('now', new DateTimeZone('Europe/Moscow'));
-        $registeredDiscount = new Percent(self::REGISTERED_DISCOUNT_PERCENT);
         $storeSettings = StoreSettings::fromArray($this->settingsRepository->get());
 
-        $prePromoItems = [];
-        $prePromoSubtotal = 0;
+        // Шаг 1: расчёт промежуточной суммы без промокода (для проверки порога минимальной суммы промокода)
+        $prePromoSubtotal = $this->calculateItemsSubtotal($cart, $now, promoCode: null);
 
-        foreach ($cart->items as $item) {
-            $product = $item->product;
-            $unitPrice = $product->price;
-            $discounts = [];
+        // Шаг 2: валидация промокода
+        [$appliedPromo, $promoInfo] = $this->resolvePromoCode($cart->promoCode, $prePromoSubtotal, $now);
 
-            $categoryDiscount = $this->categoryDiscountResolver->resolveForProduct($product, $now);
-            if ($categoryDiscount->value > 0) {
-                $unitPrice = $unitPrice->applyDiscount($categoryDiscount);
-                $discounts[] = "category:{$categoryDiscount->value}%";
-            }
-
-            if ($cart->isRegistered) {
-                $unitPrice = $unitPrice->applyDiscount($registeredDiscount);
-                $discounts[] = 'registered:5%';
-            }
-
-            $prePromoItems[] = [
-                'item' => $item,
-                'unitPrice' => $unitPrice,
-                'discounts' => $discounts,
-            ];
-            $prePromoSubtotal += $unitPrice->multiply($item->quantity)->rubles;
-        }
-
-        $appliedPromo = null;
-        $promoInfo = null;
-
-        if ($cart->promoCode !== null && trim($cart->promoCode) !== '') {
-            $normalizedCode = mb_strtoupper(trim($cart->promoCode));
-            $promo = $this->promoCodes->findByCode($normalizedCode);
-
-            if ($promo === null) {
-                $promoInfo = ['code' => $normalizedCode, 'applied' => false, 'message' => 'Промокод не найден'];
-            } elseif (!$promo->isValidAt($now)) {
-                $promoInfo = ['code' => $normalizedCode, 'applied' => false, 'message' => 'Срок действия промокода истёк или ещё не начался'];
-            } elseif (!$promo->satisfiesMinAmount(new Money($prePromoSubtotal))) {
-                $promoInfo = [
-                    'code' => $normalizedCode,
-                    'applied' => false,
-                    'message' => "Минимальная сумма заказа для промокода — {$promo->minOrderAmount->rubles} ₽",
-                ];
-            } else {
-                $appliedPromo = $promo;
-                $promoInfo = [
-                    'code' => $normalizedCode,
-                    'applied' => true,
-                    'message' => "Промокод применён (скидка {$promo->discountPercent->value}%)",
-                ];
-            }
-        }
-
+        // Шаг 3: финальный расчёт позиций через цепочку скидок (категория -> регистрация -> промокод)
         $lines = [];
         $subtotal = 0;
 
-        foreach ($prePromoItems as $row) {
-            $item = $row['item'];
+        foreach ($cart->items as $item) {
+            $context = $this->discountPipeline->process(
+                new ItemPricingContext($item, $cart, $now, $appliedPromo)
+            );
+
             $product = $item->product;
-            /** @var Money $unitPrice */
-            $unitPrice = $row['unitPrice'];
-            $discounts = $row['discounts'];
-
-            if ($appliedPromo !== null) {
-                $unitPrice = $unitPrice->applyDiscount($appliedPromo->discountPercent);
-                $discounts[] = "promo:{$appliedPromo->discountPercent->value}%";
-            }
-
-            $lineTotal = $unitPrice->multiply($item->quantity);
+            $lineTotal = $context->currentUnitPrice->multiply($item->quantity);
 
             $lines[] = [
                 'product_id'        => $product->id,
@@ -112,15 +58,16 @@ final readonly class CalculateCartUseCase
                 'legal_entity_name' => $storeSettings->getLegalEntityName($product->legalEntityId),
                 'quantity'          => $item->quantity,
                 'base_price'        => $product->price->rubles,
-                'final_unit_price'  => $unitPrice->rubles,
+                'final_unit_price'  => $context->currentUnitPrice->rubles,
                 'total'             => $lineTotal->rubles,
-                'applied_discounts' => $discounts,
+                'applied_discounts' => $context->appliedDiscounts,
                 'is_gift'           => false,
             ];
 
             $subtotal += $lineTotal->rubles;
         }
 
+        // Шаг 4: проверка порога подарка
         $hasGift = false;
         if ($subtotal >= $storeSettings->giftThreshold->rubles && $storeSettings->giftProductId !== null) {
             $giftProduct = $this->products->find($storeSettings->giftProductId);
@@ -141,9 +88,9 @@ final readonly class CalculateCartUseCase
             }
         }
 
-        $subtotalMoney = new Money($subtotal);
+        // Шаг 5: доставка и разделение оплаты по юрлицам
         $deliveryCost = $this->deliveryAndPaymentCalculator->calculateDeliveryCost(
-            $subtotalMoney,
+            new Money($subtotal),
             $cart->deliveryType,
             $storeSettings,
         );
@@ -157,7 +104,7 @@ final readonly class CalculateCartUseCase
             delivery: [
                 'type'      => $cart->deliveryType->value,
                 'cost'      => $deliveryCost->rubles,
-                'free_from' => $cart->deliveryType === \app\src\Domain\Enum\DeliveryType::Standard
+                'free_from' => $cart->deliveryType === DeliveryType::Standard
                     ? $storeSettings->freeDeliveryThreshold->rubles
                     : null,
             ],
@@ -166,5 +113,58 @@ final readonly class CalculateCartUseCase
             promo: $promoInfo,
             hasGift: $hasGift,
         );
+    }
+
+    private function calculateItemsSubtotal(Cart $cart, DateTimeImmutable $now, ?PromoCode $promoCode): int
+    {
+        $sum = 0;
+        foreach ($cart->items as $item) {
+            $context = $this->discountPipeline->process(
+                new ItemPricingContext($item, $cart, $now, $promoCode)
+            );
+            $sum += $context->currentUnitPrice->multiply($item->quantity)->rubles;
+        }
+        return $sum;
+    }
+
+    /**
+     * @return array{0: ?PromoCode, 1: ?array}
+     */
+    private function resolvePromoCode(?string $rawCode, int $prePromoSubtotal, DateTimeImmutable $now): array
+    {
+        if ($rawCode === null || trim($rawCode) === '') {
+            return [null, null];
+        }
+
+        $normalizedCode = mb_strtoupper(trim($rawCode));
+        $promo = $this->promoCodes->findByCode($normalizedCode);
+
+        if ($promo === null) {
+            return [null, ['code' => $normalizedCode, 'applied' => false, 'message' => 'Промокод не найден']];
+        }
+
+        if (!$promo->isValidAt($now)) {
+            return [null, ['code' => $normalizedCode, 'applied' => false, 'message' => 'Срок действия промокода истёк или ещё не начался']];
+        }
+
+        if (!$promo->satisfiesMinAmount(new Money($prePromoSubtotal))) {
+            return [
+                null,
+                [
+                    'code' => $normalizedCode,
+                    'applied' => false,
+                    'message' => "Минимальная сумма заказа для промокода — {$promo->minOrderAmount->rubles} ₽",
+                ],
+            ];
+        }
+
+        return [
+            $promo,
+            [
+                'code' => $normalizedCode,
+                'applied' => true,
+                'message' => "Промокод применён (скидка {$promo->discountPercent->value}%)",
+            ],
+        ];
     }
 }
