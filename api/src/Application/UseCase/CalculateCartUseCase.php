@@ -5,10 +5,14 @@ namespace app\src\Application\UseCase;
 
 use app\src\Application\DTO\CartCalculationResult;
 use app\src\Domain\Entity\Cart;
+use app\src\Domain\Repository\ProductRepository;
 use app\src\Domain\Repository\PromoCodeRepository;
+use app\src\Domain\Repository\SettingsRepository;
 use app\src\Domain\Service\CategoryDiscountResolver;
+use app\src\Domain\Service\DeliveryAndPaymentCalculator;
 use app\src\Domain\ValueObject\Money;
 use app\src\Domain\ValueObject\Percent;
+use app\src\Domain\ValueObject\StoreSettings;
 use DateTimeImmutable;
 use DateTimeZone;
 
@@ -18,15 +22,17 @@ final readonly class CalculateCartUseCase
 
     public function __construct(
         private CategoryDiscountResolver $categoryDiscountResolver,
-        private PromoCodeRepository      $promoCodes,
-    )
-    {
-    }
+        private PromoCodeRepository $promoCodes,
+        private ProductRepository $products,
+        private SettingsRepository $settingsRepository,
+        private DeliveryAndPaymentCalculator $deliveryAndPaymentCalculator,
+    ) {}
 
     public function execute(Cart $cart, ?DateTimeImmutable $now = null): CartCalculationResult
     {
         $now ??= new DateTimeImmutable('now', new DateTimeZone('Europe/Moscow'));
         $registeredDiscount = new Percent(self::REGISTERED_DISCOUNT_PERCENT);
+        $storeSettings = StoreSettings::fromArray($this->settingsRepository->get());
 
         $prePromoItems = [];
         $prePromoSubtotal = 0;
@@ -100,22 +106,65 @@ final readonly class CalculateCartUseCase
             $lineTotal = $unitPrice->multiply($item->quantity);
 
             $lines[] = [
-                'product_id' => $product->id,
-                'name' => $product->name,
-                'quantity' => $item->quantity,
-                'base_price' => $product->price->rubles,
-                'final_unit_price' => $unitPrice->rubles,
-                'total' => $lineTotal->rubles,
+                'product_id'        => $product->id,
+                'name'              => $product->name,
+                'legal_entity_id'   => $product->legalEntityId,
+                'legal_entity_name' => $storeSettings->getLegalEntityName($product->legalEntityId),
+                'quantity'          => $item->quantity,
+                'base_price'        => $product->price->rubles,
+                'final_unit_price'  => $unitPrice->rubles,
+                'total'             => $lineTotal->rubles,
                 'applied_discounts' => $discounts,
+                'is_gift'           => false,
             ];
 
             $subtotal += $lineTotal->rubles;
         }
 
+        $hasGift = false;
+        if ($subtotal >= $storeSettings->giftThreshold->rubles && $storeSettings->giftProductId !== null) {
+            $giftProduct = $this->products->find($storeSettings->giftProductId);
+            if ($giftProduct !== null) {
+                $hasGift = true;
+                $lines[] = [
+                    'product_id'        => $giftProduct->id,
+                    'name'              => $giftProduct->name . ' (Подарок)',
+                    'legal_entity_id'   => $giftProduct->legalEntityId,
+                    'legal_entity_name' => $storeSettings->getLegalEntityName($giftProduct->legalEntityId),
+                    'quantity'          => 1,
+                    'base_price'        => 0,
+                    'final_unit_price'  => 0,
+                    'total'             => 0,
+                    'applied_discounts' => [],
+                    'is_gift'           => true,
+                ];
+            }
+        }
+
+        $subtotalMoney = new Money($subtotal);
+        $deliveryCost = $this->deliveryAndPaymentCalculator->calculateDeliveryCost(
+            $subtotalMoney,
+            $cart->deliveryType,
+            $storeSettings,
+        );
+
+        $total = $subtotal + $deliveryCost->rubles;
+        $payments = $this->deliveryAndPaymentCalculator->splitPayments($lines, $deliveryCost, $storeSettings);
+
         return new CartCalculationResult(
             lines: $lines,
             subtotal: $subtotal,
+            delivery: [
+                'type'      => $cart->deliveryType->value,
+                'cost'      => $deliveryCost->rubles,
+                'free_from' => $cart->deliveryType === \app\src\Domain\Enum\DeliveryType::Standard
+                    ? $storeSettings->freeDeliveryThreshold->rubles
+                    : null,
+            ],
+            total: $total,
+            payments: $payments,
             promo: $promoInfo,
+            hasGift: $hasGift,
         );
     }
 }
