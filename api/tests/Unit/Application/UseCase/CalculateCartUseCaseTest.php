@@ -9,9 +9,13 @@ use app\src\Domain\Entity\CartItem;
 use app\src\Domain\Entity\Category;
 use app\src\Domain\Entity\Product;
 use app\src\Domain\Entity\PromoCode;
+use app\src\Domain\Enum\DeliveryType;
 use app\src\Domain\Repository\CategoryRepository;
+use app\src\Domain\Repository\ProductRepository;
 use app\src\Domain\Repository\PromoCodeRepository;
+use app\src\Domain\Repository\SettingsRepository;
 use app\src\Domain\Service\CategoryDiscountResolver;
+use app\src\Domain\Service\DeliveryAndPaymentCalculator;
 use app\src\Domain\ValueObject\Money;
 use app\src\Domain\ValueObject\Percent;
 use DateTimeImmutable;
@@ -64,13 +68,13 @@ final class CalculateCartUseCaseTest extends TestCase
 
         $product = new Product(1, 'BCAA', new Money(2000), [], 1);
 
-        // 1. Активный промокод без порога (с учётом регистронезависимости и пробелов): 2000 - 10% = 1800
+        // 1. Активный промокод без порога: 2000 - 10% = 1800
         $res1 = $useCase->execute(new Cart([new CartItem($product, 1)], promoCode: ' welcome10 '), $this->now);
         self::assertSame(1800, $res1->subtotal);
         self::assertTrue($res1->promo['applied']);
         self::assertSame(['promo:10%'], $res1->lines[0]['applied_discounts']);
 
-        // 2. Промокод с порогом 4000 ₽ при корзине на 3800 ₽ (2000 * 2 - 5% рег. скидка = 3800 ₽) -> не применяется
+        // 2. Промокод с порогом 4000 ₽ при корзине на 3800 ₽ -> не применяется
         $res2 = $useCase->execute(
             new Cart([new CartItem($product, 2)], isRegistered: true, promoCode: 'POWER15'),
             $this->now,
@@ -78,7 +82,7 @@ final class CalculateCartUseCaseTest extends TestCase
         self::assertSame(3800, $res2->subtotal);
         self::assertFalse($res2->promo['applied']);
 
-        // 3. Тот же промокод, но сумма >= 4000 ₽ (без рег. скидки сумма 4000 ₽) -> применяется: 2000 - 15% = 1700 * 2 = 3400
+        // 3. Сумма >= 4000 ₽ -> применяется: 2000 - 15% = 1700 * 2 = 3400
         $res3 = $useCase->execute(
             new Cart([new CartItem($product, 2)], isRegistered: false, promoCode: 'POWER15'),
             $this->now,
@@ -92,7 +96,38 @@ final class CalculateCartUseCaseTest extends TestCase
         self::assertFalse($res4->promo['applied']);
     }
 
-    private function createUseCase(array $categories, array $promos): CalculateCartUseCase
+    public function testAddsGiftFreeDeliveryAndSplitsPayments(): void
+    {
+        $giftProduct = new Product(4, 'Шейкер', new Money(500), [], 2);
+        $useCase = $this->createUseCase(
+            categories: [],
+            promos: [],
+            products: [4 => $giftProduct],
+        );
+
+        $protein = new Product(1, 'Whey Protein', new Money(3500), [], 1);
+        $tshirt = new Product(3, 'Футболка', new Money(1500), [], 2);
+
+        // Сумма товаров: 3500*2 + 1500 = 8500 ₽ (>= 8000 -> положен подарок и бесплатная обычная доставка)
+        $cart = new Cart(
+            items: [new CartItem($protein, 2), new CartItem($tshirt, 1)],
+            deliveryType: DeliveryType::Standard,
+        );
+
+        $result = $useCase->execute($cart, $this->now);
+
+        self::assertTrue($result->hasGift);
+        self::assertCount(3, $result->lines);
+        self::assertTrue($result->lines[2]['is_gift']);
+        self::assertSame(0, $result->lines[2]['total']);
+        self::assertSame(0, $result->delivery['cost']);
+        self::assertSame(8500, $result->total);
+        self::assertCount(2, $result->payments);
+        self::assertSame(7000, $result->payments[0]['total_amount']); // Юрлицо 1
+        self::assertSame(1500, $result->payments[1]['total_amount']); // Юрлицо 2 (товар 1500 + подарок 0)
+    }
+
+    private function createUseCase(array $categories, array $promos, array $products = []): CalculateCartUseCase
     {
         $catRepo = new class($categories) implements CategoryRepository {
             public function __construct(private array $items) {}
@@ -105,6 +140,39 @@ final class CalculateCartUseCaseTest extends TestCase
             public function findByCode(string $code): ?PromoCode { return $this->items[mb_strtoupper(trim($code))] ?? null; }
         };
 
-        return new CalculateCartUseCase(new CategoryDiscountResolver($catRepo), $promoRepo);
+        $productRepo = new class($products) implements ProductRepository {
+            public function __construct(private array $items) {}
+            public function find(int $id): ?Product { return $this->items[$id] ?? null; }
+            public function all(): array { return $this->items; }
+        };
+
+        $settingsRepo = new class implements SettingsRepository {
+            public function get(): array
+            {
+                return [
+                    'delivery' => [
+                        'standard_cost' => 300,
+                        'express_cost' => 700,
+                        'free_delivery_threshold' => 5000,
+                    ],
+                    'gift' => [
+                        'threshold' => 8000,
+                        'product_id' => 4,
+                    ],
+                    'legal_entities' => [
+                        1 => 'ООО «СпортПит»',
+                        2 => 'ИП Иванов А.А. (Мерч)',
+                    ],
+                ];
+            }
+        };
+
+        return new CalculateCartUseCase(
+            new CategoryDiscountResolver($catRepo),
+            $promoRepo,
+            $productRepo,
+            $settingsRepo,
+            new DeliveryAndPaymentCalculator(),
+        );
     }
 }

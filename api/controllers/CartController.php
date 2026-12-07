@@ -5,6 +5,7 @@ namespace app\controllers;
 use app\src\Application\UseCase\CalculateCartUseCase;
 use app\src\Domain\Entity\Cart;
 use app\src\Domain\Entity\CartItem;
+use app\src\Domain\Enum\DeliveryType;
 use app\src\Domain\Repository\ProductRepository;
 use Yii;
 use yii\rest\Controller;
@@ -57,10 +58,17 @@ class CartController extends Controller
             $items[] = new CartItem($product, max(1, (int) ($row['quantity'] ?? 1)));
         }
 
+        $deliveryTypeRaw = (string) ($input['delivery_type'] ?? 'standard');
+        $deliveryType = DeliveryType::tryFrom($deliveryTypeRaw);
+        if ($deliveryType === null) {
+            throw new BadRequestHttpException('Invalid delivery_type. Allowed values: standard, express.');
+        }
+
         $cart = new Cart(
             items: $items,
             isRegistered: (bool) ($input['is_registered'] ?? false),
             promoCode: isset($input['promo_code']) ? (string) $input['promo_code'] : null,
+            deliveryType: $deliveryType,
         );
 
         $result = $this->useCase->execute($cart);
@@ -68,8 +76,13 @@ class CartController extends Controller
         return [
             'success' => true,
             'data' => [
-                'lines' => $result->lines,
+                'lines'    => $result->lines,
+                'promo'    => $result->promo,
+                'has_gift' => $result->hasGift,
                 'subtotal' => $result->subtotal,
+                'delivery' => $result->delivery,
+                'total'    => $result->total,
+                'payments' => $result->payments,
             ],
         ];
     }
