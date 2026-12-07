@@ -89,6 +89,11 @@ $config['container'] = [
         app\src\Application\UseCase\CalculateCartUseCase::class => [
             'class' => app\src\Application\UseCase\CalculateCartUseCase::class,
         ],
+        app\src\Infrastructure\Repository\JsonPromoCodeRepository::class => [
+            '__construct()' => [dirname(__DIR__) . '/data/promo_codes.json'],
+        ],
+        app\src\Domain\Repository\PromoCodeRepository::class => app\src\Infrastructure\Repository\JsonPromoCodeRepository::class,
+
     ],
 ];
 

@@ -73,6 +73,9 @@ $config['container'] = [
         app\src\Infrastructure\Repository\JsonSettingsRepository::class => [
             '__construct()' => [dirname(__DIR__) . '/data/settings.json'],
         ],
+        app\src\Infrastructure\Repository\JsonPromoCodeRepository::class => [
+            '__construct()' => [dirname(__DIR__) . '/data/promo_codes.json'],
+        ],
 
         // Domain interfaces → Infrastructure
         app\src\Domain\Repository\ProductRepository::class => [
@@ -84,6 +87,7 @@ $config['container'] = [
         app\src\Domain\Repository\SettingsRepository::class => [
             'class' => app\src\Infrastructure\Repository\JsonSettingsRepository::class,
         ],
+        app\src\Domain\Repository\PromoCodeRepository::class => app\src\Infrastructure\Repository\JsonPromoCodeRepository::class,
 
         // Application UseCase
         app\src\Application\UseCase\CalculateCartUseCase::class => [

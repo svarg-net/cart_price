@@ -8,6 +8,7 @@ final readonly class CartCalculationResult
     public function __construct(
         public array $lines,
         public int   $subtotal,
+        public ?array $promo = null,
     )
     {
     }
