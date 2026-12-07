@@ -4,6 +4,10 @@ declare(strict_types=1);
 namespace tests\Unit\Application\UseCase;
 
 use app\src\Application\UseCase\CalculateCartUseCase;
+use app\src\Domain\Discount\DiscountPipeline;
+use app\src\Domain\Discount\Strategy\CategoryDiscountStrategy;
+use app\src\Domain\Discount\Strategy\PromoCodeDiscountStrategy;
+use app\src\Domain\Discount\Strategy\RegisteredCustomerDiscountStrategy;
 use app\src\Domain\Entity\Cart;
 use app\src\Domain\Entity\CartItem;
 use app\src\Domain\Entity\Category;
@@ -167,8 +171,14 @@ final class CalculateCartUseCaseTest extends TestCase
             }
         };
 
+        $pipeline = new DiscountPipeline([
+            new CategoryDiscountStrategy(new CategoryDiscountResolver($catRepo)),
+            new RegisteredCustomerDiscountStrategy(),
+            new PromoCodeDiscountStrategy(),
+        ]);
+
         return new CalculateCartUseCase(
-            new CategoryDiscountResolver($catRepo),
+            $pipeline,
             $promoRepo,
             $productRepo,
             $settingsRepo,

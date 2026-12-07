@@ -9,7 +9,7 @@ $config = [
     'bootstrap' => ['log'],
     'aliases' => [
         '@bower' => '@vendor/bower-asset',
-        '@npm'   => '@vendor/npm-asset',
+        '@npm' => '@vendor/npm-asset',
     ],
     'components' => [
         'request' => [
@@ -94,6 +94,13 @@ $config['container'] = [
         ],
         app\src\Domain\Repository\PromoCodeRepository::class => app\src\Infrastructure\Repository\JsonPromoCodeRepository::class,
 
+        app\src\Domain\Discount\DiscountPipeline::class => static function (\yii\di\Container $container) {
+            return new app\src\Domain\Discount\DiscountPipeline([
+                $container->get(app\src\Domain\Discount\Strategy\CategoryDiscountStrategy::class),
+                $container->get(app\src\Domain\Discount\Strategy\RegisteredCustomerDiscountStrategy::class),
+                $container->get(app\src\Domain\Discount\Strategy\PromoCodeDiscountStrategy::class),
+            ]);
+        },
     ],
 ];
 
